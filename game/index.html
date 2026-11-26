@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e1024">
+  <title>DUSKLINE — Sunset Ring Run</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0a0d20; }
+    body { display: grid; place-items: center; }
+    canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  </style>
+</head>
+<body>
+  <canvas id="flight" tabindex="0" aria-label="Duskline, Sunset Ring Run. Press Enter or click to fly. Use arrows or WASD to steer, Shift or Control for throttle, and P to pause."></canvas>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
