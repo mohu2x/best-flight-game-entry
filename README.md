@@ -3,9 +3,9 @@
 A first-person Canvas 2D flight sortie over a coastal dusk world. Take off,
 fly three ring-course legs, follow the approach to Dusk Point, and land.
 
-![Competition](https://make.fun/badge/best-flight-game-20261126-0057.svg)
-![Rank](https://make.fun/badge/best-flight-game-20261126-0057/mohu2x/best-flight-game-entry/rank.svg)
-![Reward](https://make.fun/badge/best-flight-game-20261126-0057/mohu2x/best-flight-game-entry/reward.svg)
+[![make.fun](https://make.fun/badge/best-flight-game-20261126-0057.svg)](https://make.fun/bounty/best-flight-game-20261126-0057)
+[![rank](https://make.fun/badge/best-flight-game-20261126-0057/mohu2x/best-flight-game-entry/rank.svg)](https://make.fun/bounty/best-flight-game-20261126-0057)
+[![reward](https://make.fun/badge/best-flight-game-20261126-0057/mohu2x/best-flight-game-entry/reward.svg)](https://make.fun/bounty/best-flight-game-20261126-0057)
 
 ## Play
 
