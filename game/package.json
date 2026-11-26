@@ -1,0 +1,6 @@
+{
+  "name": "duskline-cockpit-sortie",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node tests/sortie.mjs" }
+}

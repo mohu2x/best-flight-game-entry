@@ -1,5 +1,8 @@
 import { VIEW, clamp, mix } from './config.js';
-import { runwayNear } from './world.js';
+import { drawCockpit } from './cockpit.js';
+import { cameraForGame, viewMix } from './views.js';
+import { drawAircraft } from './plane-model.js';
+import { RUNWAYS, groundHeight } from './world.js';
 
 const { width: W, height: H, focal: F } = VIEW;
 const TAU = Math.PI * 2;
@@ -54,32 +57,14 @@ function glow(ctx, x, y, radius, center, fade) {
   ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 
-function cameraFor(plane, framing) {
-  const yaw = framing.yaw ?? plane.yaw * 0.79;
-  const sin = Math.sin(yaw);
-  const cos = Math.cos(yaw);
-  const distance = 33;
-  return {
-    x: plane.x - sin * distance + cos * (framing.side ?? 0),
-    y: plane.y + 8.5,
-    z: plane.z - cos * distance - sin * (framing.side ?? 0),
-    sin, cos, yaw,
-    horizon: VIEW.horizon + plane.pitch * 52 + (framing.horizon ?? 0),
-    center: W / 2 + (framing.center ?? 0),
-  };
-}
-
 function project(camera, x, y, z) {
-  const dx = x - camera.x;
-  const dz = z - camera.z;
-  const depth = dx * camera.sin + dz * camera.cos;
-  if (depth < VIEW.near) return null;
+  const dx = x - camera.x, dz = z - camera.z, dy = y - camera.y;
+  const forward = dx * camera.sin + dz * camera.cos;
+  const depth = forward * camera.cp + dy * camera.sp;
+  if (depth < VIEW.near - 0.00001) return null;
   const scale = F / depth;
-  return {
-    x: camera.center + (dx * camera.cos - dz * camera.sin) * scale,
-    y: camera.horizon + (camera.y - y) * scale,
-    scale, depth,
-  };
+  return { x: camera.center + (dx * camera.cos - dz * camera.sin) * scale,
+    y: VIEW.horizon - (dy * camera.cp - forward * camera.sp) * scale, scale, depth };
 }
 
 function sky(ctx, world, camera) {
@@ -95,8 +80,10 @@ function sky(ctx, world, camera) {
     [1, [255, 159, 104], [161, 80, 105]],
   ];
   ctx.fillStyle = vertical(ctx, 0, horizon + 9, skyStops.map(([stop, a, b]) => [stop, hue(a, b, night)]));
-  ctx.fillRect(0, 0, W, horizon + 13);
-  glow(ctx, sunX, horizon - 5, 330, `rgba(255,148,107,${0.48 - night * 0.33})`, 'rgba(244,123,118,.18)');
+  ctx.fillRect(-W, -H, W * 3, H + horizon + 13);
+  glow(ctx, sunX, horizon - 5, 390, `rgba(255,157,112,${0.54 - night * 0.37})`, 'rgba(244,123,118,.19)');
+  const shaft=vertical(ctx,sunY-25,horizon+100,[[0,`rgba(255,217,161,${.065*(1-night)})`],[1,'transparent']]);
+  polygon(ctx,[[sunX-19,sunY-25],[sunX+20,sunY-25],[sunX+180,horizon+100],[sunX-115,horizon+100]],shaft);
 
   for (const star of world.stars) {
     const x = ((star.x - camera.yaw * 158 + 1660) % 1660) - 160;
@@ -124,8 +111,8 @@ function sky(ctx, world, camera) {
   if (sunX > -190 && sunX < W + 190 && night < 0.99) {
     ctx.save();
     ctx.globalAlpha = 1 - night ** 1.5;
-    glow(ctx, sunX, sunY, 143, 'rgba(255,179,111,.86)', 'rgba(255,120,99,.34)');
-    glow(ctx, sunX, sunY, 74, 'rgba(255,226,160,.88)', 'rgba(255,163,106,.48)');
+    glow(ctx, sunX, sunY, 167, 'rgba(255,184,119,.90)', 'rgba(255,139,105,.38)');
+    glow(ctx, sunX, sunY, 82, 'rgba(255,226,160,.92)', 'rgba(255,174,115,.52)');
     oval(ctx, sunX, sunY, sunRadius, sunRadius, vertical(ctx, sunY - sunRadius, sunY + sunRadius, [
       [0, '#fff2b7'], [0.55, '#ffd393'], [1, '#ff9d72'],
     ]));
@@ -134,7 +121,7 @@ function sky(ctx, world, camera) {
   return { sunX, night };
 }
 
-function sea(ctx, world, camera, light) {
+function sea(ctx, world, camera, light, external) {
   const horizon = camera.horizon;
   ctx.fillStyle = vertical(ctx, horizon, H, [
     [0, hue([122, 75, 105], [46, 42, 76], light.night)],
@@ -142,10 +129,10 @@ function sea(ctx, world, camera, light) {
     [0.55, hue([33, 35, 65], [12, 20, 44], light.night)],
     [1, '#0a1429'],
   ]);
-  ctx.fillRect(0, horizon, W, H - horizon);
+  ctx.fillRect(-W, horizon, W * 3, H * 3);
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, horizon, W, H - horizon);
+  ctx.rect(-W, horizon, W * 3, H * 3);
   ctx.clip();
   ctx.translate(light.sunX, horizon);
   ctx.scale(1.05, 0.54);
@@ -169,24 +156,29 @@ function sea(ctx, world, camera, light) {
     line(ctx, [[x - length * 0.5, y], [x + length * 0.5, y - 0.2]], color, 0.48 + depth * 1.25);
   }
 
-  for (let i = 0; i < 61; i++) {
+  for (let i = 0; i < 61 + (external > 0 ? 24 : 0); i++) {
     const wave = world.waves[i];
-    const depth = wave.depth ** 1.7;
-    const x = light.sunX + (wave.x - 0.5) * (23 + depth * 255);
-    const y = horizon + 3 + depth * (H - horizon) * 0.81;
-    const width = 3 + wave.length ** 2 * (17 + depth * 37);
+    const foreground = i >= 61;
+    const depth = foreground ? 0.65 + wave.depth * 0.35 : wave.depth ** 1.7;
+    const x = light.sunX + (wave.x - 0.5) * (18 + depth * 210);
+    const y = horizon + 3 + depth * (H - horizon) * (foreground ? 0.98 : 0.81);
+    const width = (3 + wave.length ** 2 * (17 + depth * 37)) * (1 + external * depth ** 3 * 0.3);
     const shine = ctx.createLinearGradient(x - width, y, x + width, y);
     shine.addColorStop(0, 'transparent');
-    shine.addColorStop(0.5, `rgba(255,192,143,${(0.29 - depth * 0.17) * (1 - light.night)})`);
+    const shimmer=.82+.18*Math.sin(world.time*1.7+wave.phase);
+    shine.addColorStop(.35, `rgba(255,184,132,${.13*(1-light.night)})`);
+    shine.addColorStop(0.5, `rgba(255,218,166,${(0.47 - depth * 0.26) * (1 - light.night)*shimmer})`);
     shine.addColorStop(1, 'transparent');
+    if (foreground) { ctx.save(); ctx.globalAlpha *= external * 0.75; }
     line(ctx, [[x - width, y], [x + width, y]], shine, 0.6 + depth);
+    if (foreground) ctx.restore();
   }
 }
 
 function ridges(ctx, world, camera) {
   const fills = [
-    [[128, 77, 108], [63, 50, 82]],
-    [[85, 54, 86], [37, 37, 65]],
+    [[115, 68, 99], [55, 44, 76]],
+    [[76, 49, 80], [33, 32, 59]],
     [[40, 37, 65], [22, 27, 51]],
   ];
   world.ridges.forEach((ridge, index) => {
@@ -203,55 +195,73 @@ function ridges(ctx, world, camera) {
   });
 }
 
-function islandShape(x, z, height, geometry) {
-  return geometry.map(([dx, dz]) => [x + dx, height, z + dz]);
-}
-
-function terrain(ctx, camera, world) {
-  let runway = runwayNear(camera.z);
-  if (runway + 260 < camera.z + 130) runway += 2400;
-  const local = (height, shape) => islandShape(252, runway, height, shape);
-  const projectAll = (vertices) => {
-    const points = vertices.map(([x, y, z]) => project(camera, x, y, z));
-    return points.every(Boolean) ? points.map(({ x, y }) => [x, y]) : null;
-  };
-  const shape = [[-161,-274],[-107,-337],[-25,-356],[76,-318],[145,-242],[156,-131],[144,4],[124,153],[72,255],[-11,302],[-94,270],[-136,139],[-164,18],[-175,-140]];
-  const shore = projectAll(local(0.5, shape));
-  if (!shore) return;
-  const beach = projectAll(local(5, shape.map(([x,z]) => [x * 0.96, z * 0.96])));
-  const grass = projectAll(local(10, shape.map(([x,z]) => [x * 0.9, z * 0.91])));
-  if (!beach || !grass) return;
-  polygon(ctx, shore, '#634e66', 'rgba(245,158,139,.43)', 1.5);
-  polygon(ctx, beach, '#443745');
-  const bounds = grass.map((point) => point[1]);
-  polygon(ctx, grass, vertical(ctx, Math.min(...bounds), Math.max(...bounds) + 1, [[0, '#443c50'], [1, '#232638']]), 'rgba(255,170,142,.19)');
-  const strip = projectAll(local(11, [[-23,-270],[23,-270],[23,218],[-23,218]]));
-  if (!strip) return;
-  polygon(ctx, strip, '#242638', '#9f746a', 1.2);
-  const paved = projectAll(local(11, [[23,-144],[95,-144],[98,-109],[23,-108]]));
-  if (paved) polygon(ctx, paved, '#2d2938', 'rgba(195,137,126,.45)', 0.8);
-  for (let z = -255; z < 214; z += 30) {
-    const dash = projectAll(local(11.3, [[-1,z],[1,z],[1,z+12],[-1,z+12]]));
-    if (dash) polygon(ctx, dash, '#cbb3ac');
-    for (const x of [-24, 24]) {
-      const lamp = project(camera, 252 + x, 11.5, runway + z);
-      if (!lamp) continue;
-      const radius = clamp(lamp.scale * 0.8, 0.7, 2.8);
-      glow(ctx, lamp.x, lamp.y, radius * 5, 'rgba(255,185,114,.8)');
-      oval(ctx, lamp.x, lamp.y, radius, radius * 0.65, '#ffde9c');
+// Clip world polygons at the eye plane, so the runway stays visible under the nose.
+function worldPolygon(ctx, camera, vertices, fill, edge) {
+  let clipped = [];
+  const depth = p => ((p[0] - camera.x) * camera.sin + (p[2] - camera.z) * camera.cos) * camera.cp + (p[1] - camera.y) * camera.sp;
+  for (let i = 0; i < vertices.length; i++) {
+    const a = vertices[i], b = vertices[(i + 1) % vertices.length];
+    const da = depth(a), db = depth(b);
+    if (da >= VIEW.near) clipped.push(a);
+    if ((da >= VIEW.near) !== (db >= VIEW.near)) {
+      const t = (VIEW.near - da) / (db - da);
+      clipped.push(a.map((v, j) => mix(v, b[j], t)));
     }
   }
-  for (const x of [-18, -12, -6, 0, 6, 12, 18]) {
-    const lamp = project(camera, 252 + x, 11.7, runway - 275);
-    if (!lamp) continue;
-    glow(ctx, lamp.x, lamp.y, 6, 'rgba(132,255,214,.8)');
-    oval(ctx, lamp.x, lamp.y, 1.2, 0.85, '#c5ffdf');
-  }
-  const beacon = project(camera, 345, 18, runway - 122);
-  if (beacon) {
-    const intensity = 0.38 + 0.34 * Math.cos(world.time * 3);
-    glow(ctx, beacon.x, beacon.y, 15, `rgba(255,111,119,${intensity})`);
-    oval(ctx, beacon.x, beacon.y, 1.7, 1.2, '#ff9c9c');
+  if (clipped.length < 3) return;
+  const points = clipped.map(p => project(camera, ...p));
+  if (points.some(p => !p)) return;
+  polygon(ctx, points.map(p => [p.x, p.y]), fill, edge, 0.8);
+}
+
+function terrain(ctx, camera) {
+  for (const r of [...RUNWAYS].reverse()) {
+    if (r.end < camera.z - 100 || r.start > camera.z + 10000) continue;
+    const quad = (x1, z1, x2, z2, y, fill, edge) => worldPolygon(ctx, camera,
+      [[x1,y,z1],[x2,y,z1],[x2,y,z2],[x1,y,z2]], fill, edge);
+    // A low coastal headland, sampled from the same surface as the physics.
+    for (let z = r.end + 165; z > r.start - 165; z -= 55) {
+      for (let x = -170; x < 170; x += 34) {
+        const points = [[x,z],[x+34,z],[x+34,z-55],[x,z-55]].map(([px,pz]) => [px,groundHeight(px,pz),pz]);
+        worldPolygon(ctx, camera, points, groundHeight(x+17,z-27) > 15 ? '#353944' : '#514451');
+      }
+    }
+    quad(-r.width/2-2,r.start,r.width/2+2,r.end,r.altitude+0.02,'#99847d');
+    quad(-r.width/2,r.start,r.width/2,r.end,r.altitude+0.03,'#222b36');
+    for (const x of [-r.width/2+1.3, r.width/2-1.7]) quad(x,r.start,x+0.4,r.end,r.altitude+0.05,'#bfb8ab');
+    for (let z = r.start + 110; z < r.end - 70; z += 55) quad(-0.65,z,0.65,z+24,r.altitude+0.05,'#e6d8bb');
+    for (const end of [r.start+12, r.end-37]) {
+      for (const x of [-24,-19,-14,-9,7,12,17,22]) quad(x,end,x+2,end+23,r.altitude+0.05,'#dfd6c2');
+    }
+    // Runway 36, laid out as painted seven-segment numerals in world space.
+    const segments = [[0,0,4,1],[3,0,4,5],[3,5,4,10],[0,9,4,10],[0,5,1,10],[0,0,1,5],[0,4.5,4,5.5]];
+    [[-6,[0,1,2,3,6]],[2,[0,2,3,4,5,6]]].forEach(([offset, list]) => {
+      for (const i of list) {
+        const [a,b,c,d] = segments[i];
+        quad(offset+a,r.start+78-b*2,offset+c,r.start+78-d*2,r.altitude+0.06,'#e8dcc7');
+      }
+    });
+    for (let z = r.start; z <= r.end; z += 55) {
+      for (const x of [-r.width/2-1, r.width/2+1]) {
+        const lamp = project(camera,x,r.altitude+0.2,z);
+        if (!lamp) continue;
+        const radius = clamp(lamp.scale*0.15,0.65,3);
+        glow(ctx,lamp.x,lamp.y,radius*4,'rgba(255,205,145,.55)');
+        oval(ctx,lamp.x,lamp.y,radius,radius*0.7,'#ffe2ab');
+      }
+    }
+    for (const x of [-24,-16,-8,0,8,16,24]) {
+      const lamp = project(camera,x,r.altitude+0.25,r.start);
+      if (lamp) { glow(ctx,lamp.x,lamp.y,4,'rgba(119,255,199,.5)'); oval(ctx,lamp.x,lamp.y,1.4,1,'#b8ffdc'); }
+    }
+    if (r.id === 'DEST') {
+      for (let z=r.start-80;z>=r.start-500;z-=80) {
+        for (const x of [-7,0,7]) {
+          const lamp=project(camera,x,2,z);
+          if (lamp) { glow(ctx,lamp.x,lamp.y,4,'rgba(255,206,151,.35)'); oval(ctx,lamp.x,lamp.y,1,1,'#ffe8be'); }
+        }
+      }
+    }
   }
 }
 
@@ -261,6 +271,15 @@ function gateRing(ctx, gate, camera, active, time) {
   const radius = core.scale * gate.radius;
   if (core.x + radius < -80 || core.x - radius > W + 80 || core.y + radius < -80 || core.y - radius > H + 80) return;
 
+  if (gate.approach) {
+    ctx.save(); ctx.globalAlpha = clamp(1 - core.depth / 3200, 0.14, 0.7);
+    const rw = radius * 1.3, rh = radius * 0.52, corner = Math.min(24, rw * 0.3);
+    for (const sx of [-1,1]) for (const sy of [-1,1]) {
+      line(ctx, [[core.x+sx*(rw-corner),core.y+sy*rh],[core.x+sx*rw,core.y+sy*rh],[core.x+sx*rw,core.y+sy*(rh-corner)]], '#ade0cd', 1.5);
+    }
+    ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'center'; ctx.fillStyle = '#c3e6d4';
+    ctx.fillText('36  /  FINAL', core.x, core.y-rh-10); ctx.restore(); return true;
+  }
   const cyan = gate.bonus;
   const tint = cyan ? '#64f6ec' : '#ffc175';
   const bright = cyan ? '#e1fffa' : '#fff4cc';
@@ -268,11 +287,7 @@ function gateRing(ctx, gate, camera, active, time) {
   const alpha = clamp(1.16 - core.depth / 2050, 0.17, 1) * (active ? 1 : 0.72);
   const thickness = clamp(radius * 0.041, 1.15, 9.5);
   const horizontal = Math.max(0.42, Math.cos(gate.angle - camera.yaw));
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.translate(core.x, core.y);
-  ctx.scale(horizontal, 1);
-
+  ctx.save();ctx.globalAlpha = alpha;ctx.translate(core.x, core.y);ctx.scale(horizontal, 1);
   const stroke = (r, color, weight, from = 0, to = TAU) => {
     ctx.beginPath();
     ctx.arc(0, 0, r, from, to);
@@ -306,110 +321,33 @@ function gateRing(ctx, gate, camera, active, time) {
   ctx.restore();
 }
 
-function navigationLight(ctx, x, y, color, core, intensity) {
-  ctx.save();
-  ctx.globalAlpha = intensity;
-  glow(ctx, x, y, 19, color);
-  line(ctx, [[x - 9, y], [x + 9, y]], color, 0.65);
-  oval(ctx, x, y, 3.1, 2.1, core);
-  ctx.restore();
-}
-
-function aircraft(ctx, plane, anchor, world, framing) {
-  const scale = framing.planeScale ?? 1;
-  ctx.save();
-  ctx.translate(anchor.x, anchor.y + 4);
-  ctx.rotate(plane.bank * 0.53);
-  ctx.scale(scale, scale * (1 + plane.pitch * 0.25));
-  const pitch = plane.pitch * 33;
-  ctx.translate(0, -pitch * 0.25);
-  ctx.lineJoin = 'round';
-  const metal = vertical(ctx, -53, 44,
-    [[0, '#d8b6b0'], [0.31, '#887584'], [0.58, '#473f56'], [1, '#221e34']]);
-  const edge = 'rgba(244,181,148,.65)';
-  const narrow = new Path2D('M -11 -57 Q -16 -46 -13 -30 L -19 5 Q -18 35 -6 63 Q 0 72 7 63 Q 18 35 19 5 L 13 -30 Q 16 -46 11 -57 Z');
-  const wing = [[10,-30],[40,-20],[91,-4],[174,11],[180,20],[174,30],[134,30],[54,21],[17,20]];
-  const flap = [[27,12],[75,15],[136,24],[172,23],[173,28],[135,28],[57,20]];
-  const tail = [[7,39],[29,41],[66,51],[70,58],[64,64],[37,62],[8,55]];
-  oval(ctx, 0, -56 - pitch, 51, 10, 'rgba(227,179,159,.18)');
-  oval(ctx, 0, -56 - pitch, 42, 3.8, 'rgba(255,215,178,.17)');
-  const blade = Math.cos(plane.propeller) * 45;
-  line(ctx, [[-blade, -59 - pitch], [blade, -53 - pitch]], 'rgba(255,226,195,.43)', 1.25);
-  oval(ctx, 0, -55 - pitch, 7, 5, '#d0a8a4');
-
-  for (const side of [-1, 1]) {
-    ctx.save();
-    ctx.scale(side, 1);
-    polygon(ctx, tail, metal, edge, 0.9);
-    polygon(ctx, [[12,48],[37,53],[65,55],[67,60],[62,63],[31,60],[10,53]], '#373046');
-    polygon(ctx, wing.map(([x, y]) => [x, y - pitch * 0.35]), metal, edge, 1.05);
-    ctx.translate(0, -pitch * 0.35);
-    polygon(ctx, [[17,-20],[46,-15],[134,9],[173,14],[178,20],[173,22],[127,15],[41,-8]], 'rgba(235,174,149,.23)');
-    polygon(ctx, flap, '#343049', '#686078', 0.65);
-    polygon(ctx, [[148,8],[174,12],[179,20],[174,28],[150,29],[155,23]], side === 1 ? '#647b81' : '#96565e');
-    line(ctx, [[29,-14],[62,-5],[119,8],[167,16]], 'rgba(251,210,178,.60)', 1);
-    line(ctx, [[92,1],[88,17],[92,25]], '#66586e', 0.8);
-    line(ctx, [[132,8],[127,21],[133,29]], '#55485f', 0.8);
-    line(ctx, [[55,-11],[50,12]], 'rgba(32,29,54,.64)', 1.05);
-    for (const x of [45, 53, 61, 69, 77, 85]) {
-      oval(ctx, x, 4 + x * 0.09, 0.8, 0.65, '#bc9c9d');
-    }
-    navigationLight(ctx, 177, 19, side === 1 ? 'rgba(62,255,182,.76)' : 'rgba(255,83,111,.85)',
-      side === 1 ? '#c1ffdb' : '#ffe0cf', 0.84 + Math.sin(world.time * 4 + side) * 0.14);
-    ctx.restore();
-  }
-
-  ctx.save();
-  ctx.scale(1, 1 + plane.pitch * 0.15);
-  ctx.fillStyle = metal;
-  ctx.fill(narrow);
-  ctx.strokeStyle = edge;
-  ctx.lineWidth = 1;
-  ctx.stroke(narrow);
-  polygon(ctx, [[-10,-52],[-13,-26],[-17,-2],[-10,37],[-5,61],[-4,9],[-7,-20]], '#3e3550');
-  polygon(ctx, [[9,-46],[12,-29],[17,-3],[13,30],[5,62],[8,22],[10,-5]], 'rgba(224,172,154,.34)');
-  const canopy = new Path2D('M -4 -43 Q 2 -46 7 -41 L 12 -19 Q 11 -9 0 -5 Q -11 -9 -12 -18 L -8 -36 Z');
-  ctx.fillStyle = vertical(ctx, -44, -5, [[0, '#c3d8dd'], [0.19, '#8e8ca4'], [0.5, '#393854'], [1, '#171c34']]);
-  ctx.fill(canopy);
-  ctx.strokeStyle = '#d2aba5';
-  ctx.lineWidth = 1.2;
-  ctx.stroke(canopy);
-  line(ctx, [[-10,-23],[0,-28],[9,-25]], '#d3a9a5');
-  line(ctx, [[-5,-38],[-8,-28],[-8,-19]], 'rgba(247,223,207,.75)', 1.4);
-  line(ctx, [[-12,1],[-7,12],[-5,32]], '#9d7780', 1);
-  line(ctx, [[10,-2],[8,17],[5,29]], '#ddaaa2', 1.3);
-  polygon(ctx, [[-6,53],[-3,7],[2,-3],[7,10],[6,53],[2,65]], '#6b5367', edge, 0.85);
-  polygon(ctx, [[2,3],[7,11],[6,48],[2,61]], '#352b44');
-  line(ctx, [[-2,10],[-4,41],[0,60]], '#c08d8f', 0.9);
-  navigationLight(ctx, 1, 63, 'rgba(255,220,189,.7)', '#fff4dc', 0.88);
-  ctx.restore();
-
-  if (plane.damage > 0) {
-    for (let i = 8; i >= 0; i--) {
-      const offset = Math.sin(world.time * 10 - i * 0.68) * (1 + i);
-      oval(ctx, -32 + offset, 19 + i * 8, 4 + i * 1.7, 2 + i * 1.03, `rgba(44,34,51,${(0.23 - i * 0.019) * plane.damage})`);
-    }
-  }
-  ctx.restore();
-}
-
 export function drawFlight(ctx, game) {
-  const framing = game.framing ?? {};
-  const camera = cameraFor(game.plane, framing);
+  const camera = cameraForGame(game);
+  const { cockpit, external } = viewMix(game);
+  ctx.fillStyle = '#10182b'; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  ctx.translate(W/2, VIEW.horizon); ctx.rotate(-game.plane.bank * cockpit); ctx.translate(-W/2, -VIEW.horizon);
   const light = sky(ctx, game.world, camera);
-  sea(ctx, game.world, camera, light);
+  sea(ctx, game.world, camera, light, external);
   ridges(ctx, game.world, camera);
-  terrain(ctx, camera, game.world);
-  for (let index = game.world.gates.length - 1; index >= 0; index--) {
-    gateRing(ctx, game.world.gates[index], camera, index === 0, game.world.time);
+  terrain(ctx, camera);
+  const gates = game.phase === 'RETURN' ? game.world.approach ?? [] : game.world.gates;
+  // The nearest visible gate ahead is the single final target in every view.
+  // Cockpit final approach had the same overlapping labels; its styling stays intact.
+  if (game.phase === 'RETURN') {
+    for (const gate of gates) {
+      if (gate.z > game.plane.z && gateRing(ctx, gate, camera, true, game.world.time)) break;
+    }
+  } else for (let index = gates.length - 1; index >= 0; index--)
+    gateRing(ctx, gates[index], camera, index === 0, game.world.time);
+  if (external > 0) drawAircraft(ctx, game, camera, project, external);
+  ctx.restore();
+  const shade = ctx.createRadialGradient(W*.5,H*.4,230,W*.5,H*.4,770);
+  shade.addColorStop(0,'transparent'); shade.addColorStop(1,'rgba(5,8,24,.48)');
+  ctx.fillStyle=shade; ctx.fillRect(0,0,W,H);
+  if (cockpit === 1) drawCockpit(ctx, game);
+  else if (cockpit > 0) {
+    ctx.save(); ctx.globalAlpha = cockpit; ctx.translate(0, (1 - cockpit) * H * .48);
+    drawCockpit(ctx, game); ctx.restore();
   }
-  const plane = game.plane;
-  const anchor = project(camera, plane.x, plane.y, plane.z);
-  aircraft(ctx, plane, anchor, game.world, framing);
-
-  const shade = ctx.createRadialGradient(W * 0.5, H * 0.46, 268, W * 0.5, H * 0.46, 745);
-  shade.addColorStop(0, 'transparent');
-  shade.addColorStop(1, 'rgba(5,8,24,.56)');
-  ctx.fillStyle = shade;
-  ctx.fillRect(0, 0, W, H);
 }

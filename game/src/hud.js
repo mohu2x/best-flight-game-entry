@@ -1,211 +1,115 @@
 import { FLIGHT, PALETTE, VIEW, clamp } from './config.js';
-
+import { FEET, FPM, KNOTS } from './plane.js';
+import { viewMix } from './views.js';
 const { white, muted, gold, cyan, red } = PALETTE;
-const sans = 'system-ui, sans-serif';
 const mono = 'ui-monospace, monospace';
-const border = 'rgba(238, 212, 221, .24)';
-const number = new Intl.NumberFormat('en-US');
-
-function text(ctx, value, x, y, { size = 16, color = white, weight = 500, font = sans, align = 'left' } = {}) {
-  ctx.font = `${weight} ${size}px ${font}`;
-  ctx.textAlign = align;
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = color;
-  ctx.fillText(value, x, y);
+function text(c,s,x,y,size=16,color=white,weight=500,align='left',font='system-ui, sans-serif') {
+  c.font=`${weight} ${size}px ${font}`;c.textAlign=align;c.textBaseline='alphabetic';c.fillStyle=color;c.fillText(s,x,y);
 }
-
-function label(ctx, value, x, y, color = muted) {
-  text(ctx, value, x, y, { size: 12, weight: 600, color, font: mono });
+function panel(c,x,y,w,h,alpha=.82) {
+  c.beginPath();c.roundRect(x,y,w,h,5);c.fillStyle=`rgba(9,18,25,${alpha})`;c.fill();c.strokeStyle='rgba(206,221,204,.25)';c.lineWidth=1;c.stroke();
 }
+function rule(c,x,y,w,color=gold){c.fillStyle=color;c.fillRect(x,y,w,1);}
+function action(c,s,x,y,w){c.fillStyle=gold;c.beginPath();c.roundRect(x,y,w,37,18.5);c.fill();text(c,s,x+w/2,y+24,12,'#182025',750,'center',mono);}
+function shade(c){const g=c.createLinearGradient(0,0,980,0);g.addColorStop(0,'rgba(7,14,23,.88)');g.addColorStop(.55,'rgba(7,14,23,.58)');g.addColorStop(1,'transparent');c.fillStyle=g;c.fillRect(0,19,1280,470);}
 
-function line(ctx, x1, y1, x2, y2, color, width = 1) {
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = width;
-  ctx.stroke();
-}
-
-function panel(ctx, x, y, width, height) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, width, height, 8);
-  ctx.fillStyle = 'rgba(11, 13, 29, .77)';
-  ctx.fill();
-  ctx.strokeStyle = border;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-}
-
-function readout(ctx, x, name, value, unit) {
-  label(ctx, name, x, 61);
-  text(ctx, value, x, 89, { size: 24, weight: 600, font: mono });
-  text(ctx, unit, x + 51, 89, { size: 12, color: muted });
-}
-
-function horizon(ctx, plane) {
-  ctx.save();
-  ctx.translate(86, 714);
-  ctx.beginPath();
-  ctx.arc(0, 0, 49, 0, Math.PI * 2);
-  ctx.fillStyle = '#121529';
-  ctx.fill();
-  ctx.strokeStyle = border;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, 39, 0, Math.PI * 2);
-  ctx.clip();
-  ctx.rotate(-plane.bank);
-  const pitch = plane.pitch * 75;
-  ctx.fillStyle = '#263c60';
-  ctx.fillRect(-65, -65, 130, 130);
-  ctx.fillStyle = '#804453';
-  ctx.fillRect(-65, pitch, 130, 100);
-  line(ctx, -61, pitch, 61, pitch, '#fff1d8', 1.5);
-  for (const offset of [-25, -13, 13, 25]) {
-    const length = Math.abs(offset) === 13 ? 13 : 8;
-    line(ctx, -length, pitch + offset, length, pitch + offset, 'rgba(255, 242, 223, .60)');
+export function drawHud(c,g) {
+  const p=g.plane;
+  const { external }=viewMix(g);
+  if(external>0)drawExternalHud(c,g,external);
+  let message=g.event && g.event.until>g.world.time ? g.event.text : '';
+  let color=g.event ? PALETTE[g.event.color]??white : white;
+  if(p.stalled){message='STALL · LOWER THE NOSE / ADD POWER';color=red;}
+  else if(g.phase==='DEPART'&&p.speed>=FLIGHT.rotationSpeed){message='ROTATE · EASE THE NOSE UP';color=gold;}
+  else if(g.phase==='DEPART'&&!message){message=p.brakes?'DEPART · HOLD SHIFT TO RELEASE BRAKES & ADD POWER':'GROUND ROLL · 62 KT TO ROTATE / Q E TO STEER';color=gold;}
+  else if(g.phase==='RETURN'&&!message){message='FINAL · RUNWAY 36 / 60–70 KT / FLARE GENTLY';color=cyan;}
+  else if(g.phase==='CRASHED'){message='AIRFRAME FAILURE';color=red;}
+  if(message){
+    c.font=`500 12px ${mono}`;const w=c.measureText(message).width+38;
+    panel(c,(VIEW.width-w)/2,38,w,32,.63);
+    text(c,message,640,59,12,color,600,'center',mono);
   }
-  ctx.restore();
-
-  for (const angle of [-60, -30, 0, 30, 60]) {
-    ctx.save();
-    ctx.rotate(angle * Math.PI / 180);
-    line(ctx, 0, -46, 0, angle === 0 ? -40 : -42, muted);
-    ctx.restore();
-  }
-  line(ctx, -24, 0, -9, 0, gold, 2);
-  line(ctx, 9, 0, 24, 0, gold, 2);
-  line(ctx, -9, 0, -5, 5, gold, 2);
-  line(ctx, 9, 0, 5, 5, gold, 2);
-  ctx.beginPath();
-  ctx.arc(0, 0, 2, 0, Math.PI * 2);
-  ctx.fillStyle = gold;
-  ctx.fill();
-  ctx.restore();
+  if(g.phase==='DEPART'&&g.world.time<18&&external===0) text(c,'↑ / W  PITCH UP     ← →  BANK     Q E  RUDDER     SHIFT / CTRL  THROTTLE',640,462,11,'#ecd6b5',500,'center',mono);
 }
 
-export function drawHud(ctx, game) {
-  const { plane, score, combo, leg, quota, legRings, event, world } = game;
-  const altitude = Math.max(0, Math.round(plane.y * 3.28084));
-  const speed = Math.round(plane.speed * 1.94384);
-  const heading = (Math.round(plane.yaw * 180 / Math.PI) + 360) % 360;
-
-  panel(ctx, 32, 32, 310, 77);
-  line(ctx, 135, 48, 135, 93, border);
-  line(ctx, 232, 48, 232, 93, border);
-  readout(ctx, 52, 'ALT', String(altitude), 'ft');
-  readout(ctx, 151, 'SPD', String(speed), 'kt');
-  readout(ctx, 249, 'HDG', String(heading).padStart(3, '0'), 'deg');
-
-  panel(ctx, 978, 32, 270, 116);
-  label(ctx, 'SCORE', 998, 57);
-  text(ctx, number.format(score), 998, 90, { size: 28, weight: 700, font: mono });
-  text(ctx, `×${Math.max(1, Math.min(combo, 8))} COMBO`, 1228, 84,
-    { size: 13, color: combo > 1 ? gold : muted, weight: 700, font: mono, align: 'right' });
-  line(ctx, 998, 102, 1228, 102, border);
-  label(ctx, `LEG ${String(leg).padStart(2, '0')}`, 998, 127, gold);
-  text(ctx, `${quota - legRings} RINGS LEFT`, 1228, 127,
-    { size: 12, color: white, font: mono, align: 'right' });
-
-  horizon(ctx, plane);
-  panel(ctx, 1020, 668, 228, 94);
-  const fuelColor = plane.fuel <= 18 ? red : gold;
-  label(ctx, 'FUEL', 1038, 693);
-  text(ctx, `${Math.ceil(plane.fuel)}%`, 1230, 693,
-    { size: 14, color: fuelColor, weight: 650, font: mono, align: 'right' });
-  ctx.fillStyle = 'rgba(255, 242, 223, .15)';
-  ctx.fillRect(1038, 703, 192, 5);
-  ctx.fillStyle = fuelColor;
-  ctx.fillRect(1038, 703, 192 * clamp(plane.fuel / 100, 0, 1), 5);
-  label(ctx, 'AIRFRAME', 1038, 739);
-  for (let index = 0; index < FLIGHT.maxDamage; index++) {
-    ctx.fillStyle = index < FLIGHT.maxDamage - plane.damage ? cyan : 'rgba(255, 242, 223, .17)';
-    ctx.fillRect(1169 + index * 21, 731, 18, 8);
-  }
-
-  if (event && world.time < event.until) {
-    const fade = clamp((event.until - world.time) * 3, 0, 1);
-    ctx.save();
-    ctx.globalAlpha = fade;
-    ctx.font = `650 14px ${mono}`;
-    const width = ctx.measureText(event.text).width + 38;
-    panel(ctx, (VIEW.width - width) / 2, 705, width, 37);
-    text(ctx, event.text, VIEW.width / 2, 729,
-      { size: 14, weight: 650, font: mono, align: 'center', color: PALETTE[event.color] ?? white });
-    ctx.restore();
-  }
-}
-
-function leftShade(ctx, strength) {
-  const shade = ctx.createLinearGradient(0, 0, VIEW.width, 0);
-  shade.addColorStop(0, `rgba(8, 10, 26, ${strength})`);
-  shade.addColorStop(0.38, `rgba(8, 10, 26, ${strength * 0.78})`);
-  shade.addColorStop(0.72, 'rgba(8, 10, 26, .08)');
-  shade.addColorStop(1, 'transparent');
-  ctx.fillStyle = shade;
-  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-}
-
-function action(ctx, value, x, y, width) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, width, 46, 5);
-  ctx.fillStyle = gold;
-  ctx.fill();
-  text(ctx, value, x + width / 2, y + 29,
-    { size: 14, weight: 800, font: mono, color: '#241528', align: 'center' });
-}
-
-export function drawTitle(ctx) {
-  leftShade(ctx, 0.93);
-  line(ctx, 76, 167, 130, 167, gold, 2);
-  text(ctx, 'DUSKLINE', 70, 270, { size: 100, weight: 850 });
-  text(ctx, 'SUNSET RING RUN', 77, 315, { size: 23, weight: 750, color: gold, font: mono });
-  text(ctx, 'Thread the rings to refuel and build your combo.', 77, 373, { size: 19 });
-  text(ctx, 'Clear each leg before the sea goes dark.', 77, 402, { size: 19, color: muted });
-  action(ctx, 'ENTER TO FLY', 77, 446, 167);
-  text(ctx, 'or click to fly', 262, 475, { size: 14, color: muted });
-
-  panel(ctx, 76, 687, 637, 62);
-  const controls = [
-    ['ARROWS / WASD', 'Steer'],
-    ['MOUSE', 'Steer'],
-    ['SHIFT / CTRL', 'Throttle'],
-    ['P', 'Pause'],
-  ];
-  controls.forEach(([key, description], index) => {
-    const x = 95 + index * 157;
-    if (index) line(ctx, x - 16, 702, x - 16, 734, border);
-    label(ctx, key, x, 712, gold);
-    text(ctx, description, x, 733, { size: 14 });
+function drawExternalHud(c,g,opacity) {
+  const p=g.plane;
+  c.save();c.globalAlpha*=opacity;
+  panel(c,30,30,204,190,.66);
+  rule(c,46,48,25,gold);
+  text(c,`${g.view.toUpperCase()} / ${g.phase}`,81,53,11,muted,600,'left',mono);
+  const heading=((Math.round(p.yaw*180/Math.PI)%360)+360)%360;
+  const values=[['IAS',Math.round(p.speed*KNOTS),'KT'],['ALT',Math.round(p.y*FEET),'FT'],
+    ['HDG',String(heading).padStart(3,'0'),'°'],['VS',`${p.verticalSpeed>=0?'+':''}${Math.round(p.verticalSpeed*FPM)}`,'FPM']];
+  values.forEach(([label,value,unit],i)=>{
+    const y=88+i*36;
+    text(c,label,46,y,12,muted,500,'left',mono);
+    text(c,String(value),179,y,23,white,600,'right',mono);
+    text(c,unit,190,y,10,muted,500,'left',mono);
   });
+  text(c,`${String(g.score).padStart(5,'0')} PTS   /   ${g.totalRings} RINGS   /   ×${Math.min(8,g.combo)}`,640,94,13,gold,600,'center',mono);
+  panel(c,30,602,126,166,.66);
+  for(const [i,label,value,color] of [[0,'PWR',p.throttle,gold],[1,'FUEL',p.fuel/100,p.fuel<.25*100?red:cyan]]) {
+    const x=53+i*62,level=clamp(value,0,1);
+    text(c,label,x+7,626,11,muted,500,'center',mono);
+    c.fillStyle='rgba(225,226,210,.12)';c.fillRect(x,640,14,80);
+    c.fillStyle=color;c.fillRect(x,720-level*80,14,level*80);
+    for(let j=1;j<4;j++){c.fillStyle='rgba(9,18,25,.65)';c.fillRect(x,640+j*20,14,1);}
+    text(c,`${Math.round(level*100)}%`,x+7,747,13,color,600,'center',mono);
+  }
+  panel(c,577,738,126,32,.55);text(c,'V — VIEW',640,759,12,white,500,'center',mono);
+  c.restore();
 }
 
-export function drawEnd(ctx, game) {
-  leftShade(ctx, 0.96);
-  line(ctx, 77, 150, 131, 150, red, 2);
-  text(ctx, 'FLIGHT OVER', 71, 237, { size: 71, weight: 850 });
-  text(ctx, game.endReason, 77, 278, { size: 19, color: red });
-
-  panel(ctx, 76, 321, 507, 159);
-  label(ctx, 'FINAL SCORE', 96, 350, gold);
-  text(ctx, number.format(game.score), 95, 408, { size: 54, weight: 750, font: mono });
-  line(ctx, 96, 426, 562, 426, border);
-  label(ctx, `RINGS  ${game.totalRings}`, 96, 453, white);
-  label(ctx, `BEST CHAIN  ${game.bestCombo}`, 249, 453, white);
-  label(ctx, `LEG  ${game.leg}`, 467, 453, white);
-  action(ctx, 'R TO FLY AGAIN', 77, 512, 188);
-  text(ctx, 'or click to restart', 283, 541, { size: 14, color: muted });
+function trackedText(c,s,x,y,size,spacing,color=white) {
+  c.font=`750 ${size}px system-ui, sans-serif`;c.textAlign='left';c.textBaseline='alphabetic';c.fillStyle=color;
+  for(const letter of s){c.fillText(letter,x,y);x+=c.measureText(letter).width+spacing;}
 }
 
-export function drawPause(ctx) {
-  ctx.fillStyle = 'rgba(8, 10, 26, .66)';
-  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  panel(ctx, 465, 321, 350, 152);
-  text(ctx, 'PAUSED', VIEW.width / 2, 383, { size: 42, weight: 800, align: 'center' });
-  text(ctx, 'P to resume   ·   R to restart', VIEW.width / 2, 426,
-    { size: 15, color: gold, font: mono, align: 'center' });
+export function drawTitle(c) {
+  shade(c);
+  text(c,'COASTAL AIR SERVICE     /     LAST DEPARTURE',92,79,12,gold,600,'left',mono);
+  trackedText(c,'DUSKLINE',84,189,98,6);
+  text(c,'COCKPIT SORTIE',93,228,22,gold,500,'left',mono);
+  rule(c,93,249,511,'rgba(255,191,121,.65)');
+  text(c,'YOUR SORTIE',93,279,11,gold,600,'left',mono);
+  text(c,'Depart Cape Aerodrome. Follow the gold rings.',93,308,18,white);
+  text(c,'Return to Dusk Point before the light is gone.',93,336,18,muted);
+  action(c,'ENTER TO FLY',93,365,179);
+  text(c,'or click to begin',291,389,13,muted);
+  text(c,'W S / ↑ ↓  PITCH    A D / ← →  BANK    Q E  RUDDER',93,430,12,white,500,'left',mono);
+  text(c,'SHIFT / CTRL  POWER    SPACE  BRAKE',93,451,12,muted,500,'left',mono);
+  text(c,'V  CHANGE VIEW    P  PAUSE    R  RESTART',93,472,12,gold,500,'left',mono);
+}
+
+export function drawEnd(c,g) {
+  const l=g.landing??{grade:'CRASHED',speed:0,descent:0};
+  const color=({PERFECT:gold,SMOOTH:'#a8d5b3',HARD:'#efac65',CRASHED:red})[l.grade]??gold;
+  const time=g.flightTime||g.world.time;
+  panel(c,76,34,672,444,.93);
+  rule(c,77,35,670,color);
+  text(c,'DUSKLINE  /  SORTIE REPORT',104,69,12,muted,600,'left',mono);
+  text(c,'01 — COASTAL',720,69,11,gold,500,'right',mono);
+  text(c,l.grade,101,138,61,color,750);
+  text(c,l.grade==='CRASHED'?'AIRCRAFT LOST':g.missionComplete?'SORTIE COMPLETE · RUNWAY 36':'LANDED · MISSION INCOMPLETE',106,166,12,color,600,'left',mono);
+  rule(c,104,185,616,'#4d5c5b');
+  const stats=[['TOUCHDOWN SPEED',`${l.speed.toFixed(0)} KT`],['DESCENT AT CONTACT',`${Math.round(l.descent)} FPM`],
+    ['TOTAL SCORE',g.score.toLocaleString('en-US')],['RINGS CLEARED',String(g.totalRings)],
+    ['BEST COMBO',`×${g.bestCombo}`],['FLIGHT TIME',`${Math.floor(time/60)}:${String(Math.floor(time%60)).padStart(2,'0')}`]];
+  stats.forEach(([label,value],i)=>{
+    const x=104+(i%2)*321,y=211+Math.floor(i/2)*58;
+    text(c,label,x,y,11,muted,500,'left',mono);
+    text(c,value,x,y+27,23,i===2?gold:white,600,'left',mono);
+  });
+  rule(c,104,365,616,'#354545');
+  let verdictSize=13;c.font=`${verdictSize}px system-ui, sans-serif`;
+  while(c.measureText(g.endReason).width>616&&verdictSize>10){verdictSize-=.5;c.font=`${verdictSize}px system-ui, sans-serif`;}
+  text(c,g.endReason,104,391,verdictSize,muted);
+  action(c,'ENTER / R TO FLY AGAIN',104,416,234);text(c,'or click to restart',358,440,13,muted);
+}
+
+export function drawPause(c) {
+  c.fillStyle='rgba(6,12,20,.6)';c.fillRect(0,0,1280,800);
+  panel(c,440,220,400,160,.94);text(c,'FLIGHT PAUSED',640,282,32,white,750,'center');
+  text(c,'P TO RESUME  /  ENTER OR R TO RESTART',640,329,12,gold,500,'center',mono);
 }

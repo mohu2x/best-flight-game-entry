@@ -1,11 +1,25 @@
 import { COURSE, clamp } from './config.js';
 import { seededRandom } from './random.js';
 
-export const quotaForLeg = (leg) => COURSE.firstQuota + Math.min(leg - 1, 8) * 2;
+export const quotaForLeg = (leg) => COURSE.firstQuota + (leg - 1) * 2;
+export const RUNWAYS = [
+  { id: 'HOME', name: 'CAPE AERODROME', x: 0, start: 0, end: 850, width: 56, altitude: 18 },
+  { id: 'DEST', name: 'DUSK POINT', x: 0, start: 8100, end: 9300, width: 64, altitude: 18 },
+];
+export const destination = RUNWAYS[1];
+export function runwayAt(x, z) {
+  return RUNWAYS.find(r => Math.abs(x - r.x) <= r.width / 2 && z >= r.start && z <= r.end);
+}
+export function approachAltitude(z) {
+  return destination.altitude + 1.5 + Math.max(0, destination.start + 170 - z) * 0.055;
+}
+export function approachGates() {
+  return [6900, 7450, 7860].map(z => ({ x: 0, y: approachAltitude(z), z, angle: 0, radius: 50, approach: true }));
+}
 
 export function courseCenter(z) {
-  const distance = Math.max(0, z - 165);
-  return 66 * Math.sin(distance / 510) + 37 * Math.sin(distance / 217);
+  const distance = Math.max(0, z - 1100);
+  return 74 * Math.sin(distance / 780) + 36 * Math.sin(distance / 410);
 }
 
 function makeGate(world, index) {
@@ -14,13 +28,13 @@ function makeGate(world, index) {
   const rise = world.random() - 0.5;
   const bonus = index > 2 && index % 5 === 4;
   const x = index === 0 ? 0 : courseCenter(z) + 12 * jitter;
-  const y = index === 0 ? 72 : 74 + 26 * Math.sin((z - 270) / 380) + 12 * Math.sin(z / 183) + 10 * rise;
+  const y = 115 + 17 * Math.sin((z - 1100) / 700) + 6 * rise;
   const angle = Math.atan2(courseCenter(z + 32) - courseCenter(z - 32), 64);
   return { x, y, z, angle, bonus, radius: bonus ? COURSE.bonusRadius : COURSE.radius };
 }
 
 export function extendCourse(world) {
-  while (world.gates.length < COURSE.reserve) {
+  while (!world.missionComplete && world.gates.length < COURSE.reserve && world.nextGate <= COURSE.lastGate) {
     world.gates.push(makeGate(world, world.nextGate));
     world.nextGate++;
   }
@@ -73,13 +87,13 @@ export function makeWorld(seed) {
   return world;
 }
 
-export function runwayNear(z) {
-  return Math.floor((z + 250) / 2400) * 2400 + 890;
-}
-
+// The strip and its shoulders share the exact elevation used by ground handling.
 export function groundHeight(x, z) {
-  const runway = runwayNear(z);
-  const dx = (x - 252) / 142;
-  const dz = (z - runway) / 340;
-  return 11 * clamp((1 - dx * dx - dz * dz) * 2, 0, 1);
+  for (const r of RUNWAYS) {
+    const lateral = Math.max(0, Math.abs(x - r.x) - r.width / 2 - 30) / 100;
+    const longitudinal = Math.max(0, r.start - 35 - z, z - r.end - 35) / 130;
+    const edge = Math.max(lateral, longitudinal);
+    if (edge < 1) return r.altitude * (1 - edge);
+  }
+  return 0;
 }

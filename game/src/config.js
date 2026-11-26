@@ -1,26 +1,24 @@
-export const VIEW = { width: 1280, height: 800, focal: 750, horizon: 365, near: 14 };
+export const VIEW = { width: 1280, height: 800, focal: 700, horizon: 285, near: 1 };
 
 export const FLIGHT = {
-  minSpeed: 37,
-  maxSpeed: 125,
-  cruiseSpeed: 69,
-  startThrottle: 0.57,
-  maxBank: 0.91,
-  climbAngle: 0.43,
-  diveAngle: 0.53,
+  stallSpeed: 42 / 1.943844,
+  rotationSpeed: 62 / 1.943844,
+  maxSpeed: 73,
+  maxBank: 0.83,
   maxDamage: 3,
-  courseWidth: 245,
-  floor: 8,
-  ceiling: 365,
+  gearHeight: 1.5,
+  courseWidth: 320,
 };
 
 export const COURSE = {
-  firstGate: 248,
-  spacing: 182,
-  radius: 29,
-  bonusRadius: 22,
-  firstQuota: 6,
-  reserve: 12,
+  firstGate: 1100,
+  spacing: 300,
+  radius: 38,
+  bonusRadius: 32,
+  firstQuota: 4,
+  legs: 3,
+  reserve: 8,
+  lastGate: 19,
 };
 
 export const PALETTE = {

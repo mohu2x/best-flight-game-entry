@@ -1,9 +1,10 @@
 import { clamp } from './config.js';
 
 const commands = {
-  Enter: 'start',
+  Enter: 'restart',
   KeyR: 'restart',
   KeyP: 'pause',
+  KeyV: 'view',
 };
 
 const bindings = {
@@ -11,6 +12,9 @@ const bindings = {
   right: ['ArrowRight', 'KeyD'],
   climb: ['ArrowUp', 'KeyW'],
   dive: ['ArrowDown', 'KeyS'],
+  rudderLeft: ['KeyQ'],
+  rudderRight: ['KeyE'],
+  brake: ['Space'],
   more: ['ShiftLeft', 'ShiftRight', 'PageUp'],
   less: ['ControlLeft', 'ControlRight', 'PageDown'],
 };
@@ -56,6 +60,8 @@ export function createInput(canvas, command) {
         bank: bank || (pointer?.x ?? 0) * 0.56 * influence,
         pitch: pitch || (pointer?.y ?? 0) * 0.48 * influence,
         throttle: down('more') - down('less'),
+        rudder: down('rudderRight') - down('rudderLeft'),
+        brake: down('brake'),
       };
     },
     resetPointer() { pointer = null; },
